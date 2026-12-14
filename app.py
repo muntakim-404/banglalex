@@ -215,7 +215,7 @@ with st.sidebar:
     )
     st.markdown("---")
     st.markdown(
-        "<small>BanglaLex — B.Sc. Thesis Prototype<br>"
+        "<small>BanglaLex — Prototype<br>"
         "CUET, Dept. of CSE, 2026</small>",
         unsafe_allow_html=True,
     )
