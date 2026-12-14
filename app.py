@@ -205,9 +205,11 @@ with st.sidebar:
     st.markdown("### Settings")
     model = st.selectbox(
         "LLM Backbone",
+        # Only list models that are still served. Groq retired
+        # meta-llama/llama-4-scout-17b-16e-instruct on 17 July 2026.
         options=[
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-            "gemini-3.1-flash-lite",
+            "openai/gpt-oss-120b",      # Groq
+            "gemini-3.1-flash-lite",    # Google Generative AI
         ],
         index=0,
     )
@@ -273,49 +275,71 @@ if analyse_btn and query.strip():
         )
         st.stop()
 
+    error = None
     with st.status("Running BanglaLex pipeline…", expanded=True) as status:
+        try:
+            rail_placeholder.markdown(render_rail(0, 0), unsafe_allow_html=True)
+            st.write("**[1/4] Client Consultation Agent** — extracting case structure…")
+            t0 = time.time()
+            case_dict = pipeline.agent1.process(query)
+            st.write(
+                f"  ✓  Domain: **{str(case_dict.get('domain','?')).upper()}** · "
+                f"Language: **{str(case_dict.get('language','?')).upper()}** · "
+                f"Urgency: **{str(case_dict.get('urgency','?')).upper()}**  "
+                f"({time.time()-t0:.1f}s)"
+            )
 
-        rail_placeholder.markdown(render_rail(0, 0), unsafe_allow_html=True)
-        st.write("**[1/4] Client Consultation Agent** — extracting case structure…")
-        t0 = time.time()
-        case_dict = pipeline.agent1.process(query)
-        st.write(
-            f"  ✓  Domain: **{case_dict.get('domain','?').upper()}** · "
-            f"Language: **{case_dict.get('language','?').upper()}** · "
-            f"Urgency: **{case_dict.get('urgency','?').upper()}**  "
-            f"({time.time()-t0:.1f}s)"
+            rail_placeholder.markdown(render_rail(1, 1), unsafe_allow_html=True)
+            st.write("**[2/4] Knowledge Integration Layer** — retrieving statutes…")
+            t0 = time.time()
+            enriched = pipeline.agent2.enrich(case_dict)
+            n_ret = len(enriched.get("retrieved_statutes", []))
+            n_app = len(enriched.get("applicable_statutes", []))
+            st.write(
+                f"  ✓  Retrieved **{n_ret}** sections · "
+                f"Filtered to **{n_app}** applicable  ({time.time()-t0:.1f}s)"
+            )
+
+            rail_placeholder.markdown(render_rail(2, 2), unsafe_allow_html=True)
+            st.write("**[3/4] Legal Judgment Agent** — predicting outcome…")
+            t0 = time.time()
+            analysis = pipeline.agent3.predict(enriched)
+            # The model may return "FAVORABLE" or confidence as a string;
+            # normalise both so the display code below cannot crash.
+            outcome = str(analysis.get("predicted_outcome", "uncertain")).lower()
+            try:
+                confidence = float(analysis.get("confidence", 0.5))
+            except (TypeError, ValueError):
+                confidence = 0.5
+            confidence = min(max(confidence, 0.0), 1.0)
+            st.write(
+                f"  ✓  Prediction: **{outcome.upper()}** · "
+                f"Confidence: **{confidence*100:.0f}%**  ({time.time()-t0:.1f}s)"
+            )
+
+            rail_placeholder.markdown(render_rail(3, 3), unsafe_allow_html=True)
+            st.write("**[4/4] Output Agent** — generating plain-language explanation…")
+            t0 = time.time()
+            output = pipeline.agent4.generate(analysis)
+            st.write(f"  ✓  Done  ({time.time()-t0:.1f}s)")
+
+            rail_placeholder.markdown(render_rail(4, -1), unsafe_allow_html=True)
+            status.update(label="Analysis complete ✓", state="complete", expanded=False)
+
+        except Exception as e:
+            error = e
+            status.update(label="Pipeline failed", state="error", expanded=True)
+
+    # Show the real error instead of Streamlit Cloud's redacted traceback.
+    if error is not None:
+        st.error(
+            f"**{type(error).__name__}:** {error}\n\n"
+            "Common causes: the selected model has been retired by its provider, "
+            "the API key is missing from the app's secrets, or the provider's "
+            "daily token limit has been reached. Try the other backbone in the "
+            "sidebar."
         )
-
-        rail_placeholder.markdown(render_rail(1, 1), unsafe_allow_html=True)
-        st.write("**[2/4] Knowledge Integration Layer** — retrieving statutes…")
-        t0 = time.time()
-        enriched = pipeline.agent2.enrich(case_dict)
-        n_ret = len(enriched.get("retrieved_statutes", []))
-        n_app = len(enriched.get("applicable_statutes", []))
-        st.write(
-            f"  ✓  Retrieved **{n_ret}** sections · "
-            f"Filtered to **{n_app}** applicable  ({time.time()-t0:.1f}s)"
-        )
-
-        rail_placeholder.markdown(render_rail(2, 2), unsafe_allow_html=True)
-        st.write("**[3/4] Legal Judgment Agent** — predicting outcome…")
-        t0 = time.time()
-        analysis = pipeline.agent3.predict(enriched)
-        outcome    = analysis.get("predicted_outcome", "uncertain")
-        confidence = analysis.get("confidence", 0.5)
-        st.write(
-            f"  ✓  Prediction: **{outcome.upper()}** · "
-            f"Confidence: **{confidence*100:.0f}%**  ({time.time()-t0:.1f}s)"
-        )
-
-        rail_placeholder.markdown(render_rail(3, 3), unsafe_allow_html=True)
-        st.write("**[4/4] Output Agent** — generating plain-language explanation…")
-        t0 = time.time()
-        output = pipeline.agent4.generate(analysis)
-        st.write(f"  ✓  Done  ({time.time()-t0:.1f}s)")
-
-        rail_placeholder.markdown(render_rail(4, -1), unsafe_allow_html=True)
-        status.update(label="Analysis complete ✓", state="complete", expanded=False)
+        st.stop()
 
     # Store results in session state so they survive reruns
     st.session_state["result"] = {
